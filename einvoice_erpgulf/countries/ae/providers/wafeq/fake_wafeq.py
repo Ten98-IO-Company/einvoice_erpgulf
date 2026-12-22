@@ -8,7 +8,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
 
 import requests
-from jsonschema import Draft202012Validator
 
 SPEC_URL = "https://api.wafeq.com/ae/v1/openapi.json"
 TIN = "1999200000"
@@ -23,7 +22,7 @@ SCHEMAS = {
 def load_spec():
 	path = os.environ.get("WAFEQ_OPENAPI")
 	if path:
-		with open(path) as f:
+		with open(path) as f:  # path set by the developer  # nosemgrep
 			return json.load(f)
 	return requests.get(SPEC_URL, timeout=30).json()
 
@@ -73,6 +72,8 @@ class FakeWafeq:
 
 	def validate(self, name, body):
 		schema = {"$ref": f"#/components/schemas/{name}", "components": self.spec["components"]}
+		from jsonschema import Draft202012Validator
+
 		problems = [
 			f"{list(e.path)}: {e.message[:200]}" for e in Draft202012Validator(schema).iter_errors(body)
 		]

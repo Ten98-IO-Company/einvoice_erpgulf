@@ -1,6 +1,7 @@
 """bench --site <site> run-tests --module einvoice_erpgulf.countries.ae.providers.wafeq.test_wafeq
 Needs ERPNext with a UAE company named in WAFEQ_TEST_COMPANY. Use a test site:
-the shared app commits while it sends, so test invoices stay behind."""
+the shared app commits while it sends, so test invoices stay behind.
+Without that company, the tests that need it are skipped."""
 
 import base64
 import io
@@ -9,6 +10,7 @@ import random
 import time
 import unittest
 from decimal import Decimal
+from importlib.util import find_spec
 from unittest.mock import patch
 
 import frappe
@@ -22,7 +24,8 @@ from einvoice_erpgulf.countries.ae.providers.wafeq import incoming, payload, rec
 from einvoice_erpgulf.countries.ae.providers.wafeq.adapter import PROVIDER, WafeqError, unwrap
 from einvoice_erpgulf.countries.ae.providers.wafeq.fake_wafeq import TIN, FakeWafeq, totals
 
-COMPANY = os.environ.get("WAFEQ_TEST_COMPANY", "Test Company LLC")
+COMPANY = os.environ.get("WAFEQ_TEST_COMPANY")
+LIBRARIES = all(find_spec(name) for name in ("jsonschema", "standardwebhooks"))
 SECRET = "whsec_" + base64.b64encode(b"a-test-secret-of-32-bytes-length").decode()
 
 
@@ -47,6 +50,7 @@ def address(title, party_type, party, **values):
 	return name
 
 
+@unittest.skipUnless(COMPANY and LIBRARIES, "needs WAFEQ_TEST_COMPANY, jsonschema and standardwebhooks")
 class Base(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -120,7 +124,7 @@ class Base(unittest.TestCase):
 		cls.nobody = address("Nobody LLC", "Customer", "Nobody LLC", address_line1="Deira", **uae)
 		ensure("Supplier", "Supplier LLC", supplier_name="Supplier LLC", tax_id="100000000100003")
 		cls.supplier = address("Supplier LLC", "Supplier", "Supplier LLC", address_line1="Deira", **uae)
-		frappe.db.commit()
+		frappe.db.commit()  # keep the setup when a submit rolls back  # nosemgrep
 
 	def setUp(self):
 		self.wafeq = FakeWafeq() if not hasattr(Base, "spec") else None
@@ -386,7 +390,7 @@ class TestSelling(Base):
 			(self.invoice(customer="Nobody LLC"), "no TRN"),
 			(charge, "has no VAT on it"),
 		)
-		frappe.db.commit()
+		frappe.db.commit()  # keep the setup when a submit rolls back  # nosemgrep
 		for doc, reason in cases:
 			with self.subTest(reason), self.assertRaises(frappe.ValidationError) as e:
 				doc.submit()
@@ -474,7 +478,7 @@ class TestSelling(Base):
 
 	def test_bad_entries_are_stopped(self):
 		draft = self.invoice()
-		frappe.db.commit()
+		frappe.db.commit()  # keep the setup when a submit rolls back  # nosemgrep
 		for values, reason in (
 			(dict(custom_wafeq_advances=[{"sales_invoice": draft.name}]), "not a submitted"),
 			(dict(custom_wafeq_tax_point_date=add_days(nowdate(), 1)), "cannot be after"),
@@ -871,13 +875,14 @@ class TestBuying(Base):
 
 
 class TestWebhookAndSafety(unittest.TestCase):
+	@unittest.skipUnless(LIBRARIES, "needs standardwebhooks")
 	def test_signature_matches_the_official_library(self):
-		from datetime import UTC, datetime
+		from datetime import datetime, timezone
 
 		from standardwebhooks.webhooks import Webhook
 
 		raw, now = b'{"type":"document.reported"}', int(time.time())
-		signature = Webhook(SECRET).sign("evt_1", datetime.fromtimestamp(now, UTC), raw.decode())
+		signature = Webhook(SECRET).sign("evt_1", datetime.fromtimestamp(now, timezone.utc), raw.decode())
 		good = (SECRET, "evt_1", str(now), signature, raw)
 		self.assertTrue(webhook.verify(*good))
 		self.assertTrue(webhook.verify(*good[:3], "v1,AAAA " + signature, raw))

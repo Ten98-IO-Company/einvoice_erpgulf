@@ -142,7 +142,7 @@ def _lines(root):
 
 
 # ------------------------------------------------------------------ drafts
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_draft(docname: str):
 	"""Behind the shared app's "Get Incoming Invoices" button."""
 	from einvoice_erpgulf.core.incoming import create_purchase_invoice_from_fta

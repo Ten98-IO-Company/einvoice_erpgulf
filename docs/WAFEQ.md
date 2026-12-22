@@ -66,4 +66,4 @@ On a test site with a UAE company, never a live one:
 
     WAFEQ_TEST_COMPANY="My Test Company" bench --site <site> run-tests --module einvoice_erpgulf.countries.ae.providers.wafeq.test_wafeq
 
-They need `jsonschema` and `standardwebhooks`.
+They need `jsonschema` and `standardwebhooks`, and are skipped when the company or libraries are missing.
