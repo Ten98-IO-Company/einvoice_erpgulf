@@ -13,14 +13,15 @@ from collections import OrderedDict
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
+from frappe import _
+from frappe.utils import getdate, strip_html
+
 from einvoice_erpgulf.core import codes
 from einvoice_erpgulf.countries.ae.profile import (
 	tin_from_trn,
 	transaction_type_flags,
 	vat_category_code,
 )
-from frappe import _
-from frappe.utils import getdate, strip_html
 
 TRN = re.compile(r"^1\d{12}03$")
 STANDARD_RATE = Decimal(5)
@@ -70,13 +71,17 @@ def address_of(doc):
 		party_type, party, name = "Customer", doc.customer, doc.get("customer_address")
 	name = name or frappe.db.get_value(party_type, party, f"{party_type.lower()}_primary_address")
 	if not name:
-		frappe.throw(_("Add an address for {0} {1} and select it on the invoice.").format(_(party_type), party))
+		frappe.throw(
+			_("Add an address for {0} {1} and select it on the invoice.").format(_(party_type), party)
+		)
 	return frappe.get_doc("Address", name)
 
 
 def address_json(address, profile):
 	country, subdivision = profile.resolve_address_codes(address)
-	street = ", ".join(x.strip() for x in (address.address_line1, address.get("address_line2")) if x and x.strip())
+	street = ", ".join(
+		x.strip() for x in (address.address_line1, address.get("address_line2")) if x and x.strip()
+	)
 	out = {
 		"street": street[:256],
 		"city": (address.city or "")[:128],
@@ -126,9 +131,9 @@ def party_json(party, name, address, profile, needs_identifier=True):
 			out["identifier"] = identifier[:128]
 		elif needs_identifier:
 			frappe.throw(
-				_("{0} has no TRN or Peppol ID. Enter its Tax ID, or a trade licence, Emirates ID or passport number.").format(
-					party.name
-				)
+				_(
+					"{0} has no TRN or Peppol ID. Enter its Tax ID, or a trade licence, Emirates ID or passport number."
+				).format(party.name)
 			)
 	return out
 
@@ -162,17 +167,29 @@ def read_tax_rows(doc):
 		else:
 			charges.append(row)
 	if len(inclusive) > 1:
-		frappe.throw(_("The tax table mixes VAT included in the price with VAT added on top. Use one of the two."))
+		frappe.throw(
+			_("The tax table mixes VAT included in the price with VAT added on top. Use one of the two.")
+		)
 
 	out = []
 	sign = -1 if doc.get("is_return") else 1
 	for row in charges:
 		label = text(row.description or row.account_head, 512)
-		amount = rnd(row.get("tax_amount_after_discount_amount") or row.tax_amount, places(doc.currency)) * sign
+		amount = (
+			rnd(row.get("tax_amount_after_discount_amount") or row.tax_amount, places(doc.currency)) * sign
+		)
 		if amount < 0:
-			frappe.throw(_("Row {0} of the tax table ({1}) reduces the invoice. Use a discount instead.").format(row.idx, label))
+			frappe.throw(
+				_("Row {0} of the tax table ({1}) reduces the invoice. Use a discount instead.").format(
+					row.idx, label
+				)
+			)
 		if row.get("included_in_print_rate"):
-			frappe.throw(_("Row {0} of the tax table ({1}) cannot be included in the item price.").format(row.idx, label))
+			frappe.throw(
+				_("Row {0} of the tax table ({1}) cannot be included in the item price.").format(
+					row.idx, label
+				)
+			)
 		taxed = any(
 			(v.charge_type == "On Previous Row Total" and int(v.row_id or 0) >= row.idx)
 			or (v.charge_type == "On Previous Row Amount" and int(v.row_id or 0) == row.idx)
@@ -193,9 +210,9 @@ def build_charges(charges, groups):
 			kinds = [k for k in groups if k[0] not in ("S", "N")]
 			if len(kinds) != 1 or len(groups) != 1:
 				frappe.throw(
-					_("Row {0} of the tax table ({1}) has no VAT on it. Put it above the VAT row, and set the VAT row to 'On Previous Row Total'.").format(
-						row.idx, row.label
-					),
+					_(
+						"Row {0} of the tax table ({1}) has no VAT on it. Put it above the VAT row, and set the VAT row to 'On Previous Row Total'."
+					).format(row.idx, row.label),
 					title=_("Charge without VAT"),
 				)
 			category, reason = kinds[0]
@@ -229,7 +246,9 @@ def line_vat(doc, item):
 			or template
 		)
 	category = vat_category_code(template.custom_vat_category or doc.get("custom_vat_category") or "S")
-	reason = _strip_code(template.custom_vat_exemption_reason_code or doc.get("custom_vat_exemption_reason_code"))
+	reason = _strip_code(
+		template.custom_vat_exemption_reason_code or doc.get("custom_vat_exemption_reason_code")
+	)
 	goods = _strip_code(template.custom_rcm_nature_code or doc.get("custom_rcm_nature_code"))
 	return category, reason, goods
 
@@ -278,9 +297,9 @@ def build_lines(doc, inclusive):
 			qty = Decimal(1)  # rate adjustment: an amount without a quantity
 		if qty <= 0 or amount < 0:
 			frappe.throw(
-				_("Row {0}: quantity and amount must be {1}. Use a discount or a separate credit note.").format(
-					item.idx, _("negative on a return") if sign < 0 else _("positive")
-				)
+				_(
+					"Row {0}: quantity and amount must be {1}. Use a discount or a separate credit note."
+				).format(item.idx, _("negative on a return") if sign < 0 else _("positive"))
 			)
 
 		# Amount before the invoice-level discount. N lines can't take part
@@ -311,9 +330,9 @@ def build_lines(doc, inclusive):
 			gtin = _gtin(item)
 			if not goods or not gtin:
 				frappe.throw(
-					_("Row {0}: reverse charge needs a Nature of Goods code and an 8, 12, 13 or 14 digit barcode on the item.").format(
-						item.idx
-					)
+					_(
+						"Row {0}: reverse charge needs a Nature of Goods code and an 8, 12, 13 or 14 digit barcode on the item."
+					).format(item.idx)
 				)
 			line["reverse_charge_goods_type"] = goods
 		gtin = line.get("reverse_charge_goods_type") and _gtin(item)
@@ -361,9 +380,9 @@ def check_totals(doc, groups, charges=()):
 	tolerance = unit * max(1, len(doc.items))
 	if abs(book_vat - vat) > tolerance:
 		frappe.throw(
-			_("VAT on this invoice is {0}, but its VAT categories give {1}. Check the tax table and the VAT Category of each line.").format(
-				book_vat, vat
-			),
+			_(
+				"VAT on this invoice is {0}, but its VAT categories give {1}. Check the tax table and the VAT Category of each line."
+			).format(book_vat, vat),
 			title=_("VAT does not match"),
 		)
 	if abs(book_net - net) > unit or abs(book_total - (net + extra + vat)) > tolerance + unit:
@@ -415,7 +434,11 @@ def add_scenarios(body, doc, party, party_body, lines, profile):
 	if flags[AGENT] == "1":
 		principal = valid_trn(doc.get("custom_wafeq_principal_trn"))
 		if not principal:
-			frappe.throw(_("Disclosed agent billing needs the principal's TRN: 15 digits, starting with 1 and ending in 03."))
+			frappe.throw(
+				_(
+					"Disclosed agent billing needs the principal's TRN: 15 digits, starting with 1 and ending in 03."
+				)
+			)
 		if principal == valid_trn(frappe.db.get_value("Company", doc.company, "tax_id")):
 			frappe.throw(_("The principal cannot be your own company. Remove Disclosed Agent Billing."))
 		body["principal"] = {"vat_number": principal}
@@ -423,7 +446,11 @@ def add_scenarios(body, doc, party, party_body, lines, profile):
 		frappe.throw(_("A self-billed invoice cannot be a deemed supply."))
 	margin = [x["tax_category"] == "N" for x in lines]
 	if (flags[MARGIN] == "1" or any(margin)) and not (flags[MARGIN] == "1" and all(margin)):
-		frappe.throw(_("The margin scheme needs Margin Scheme ticked and VAT Category 'N - Margin scheme' on every line."))
+		frappe.throw(
+			_(
+				"The margin scheme needs Margin Scheme ticked and VAT Category 'N - Margin scheme' on every line."
+			)
+		)
 	start = doc.get("custom_wafeq_period_start") or doc.get("from_date")
 	end = doc.get("custom_wafeq_period_end") or doc.get("to_date")
 	if flags[SUMMARY] == "1" and not (start and end):
@@ -442,7 +469,9 @@ def payment_means(doc):
 	code = None
 	for row in doc.get("payments") or []:
 		if row.mode_of_payment and dec(row.amount):
-			code = _strip_code(frappe.db.get_value("Mode of Payment", row.mode_of_payment, "custom_payment_means_codes"))
+			code = _strip_code(
+				frappe.db.get_value("Mode of Payment", row.mode_of_payment, "custom_payment_means_codes")
+			)
 			break
 	code = code or _strip_code(doc.get("custom_payment_means_codes")) or "30"
 	out = {"code": code}
@@ -476,12 +505,17 @@ def advances(doc):
 	for row in doc.get("custom_wafeq_advances") or []:
 		if row.sales_invoice:
 			other = frappe.db.get_value(
-				"Sales Invoice", row.sales_invoice, ["customer", "company", "docstatus", "is_return", "posting_date"], as_dict=True
+				"Sales Invoice",
+				row.sales_invoice,
+				["customer", "company", "docstatus", "is_return", "posting_date"],
+				as_dict=True,
 			)
 			if not other or other.docstatus != 1 or other.is_return or row.sales_invoice == doc.name:
 				frappe.throw(_("Advance {0} is not a submitted invoice.").format(row.sales_invoice))
 			if (other.customer, other.company) != (doc.customer, doc.company):
-				frappe.throw(_("Advance {0} belongs to another customer or company.").format(row.sales_invoice))
+				frappe.throw(
+					_("Advance {0} belongs to another customer or company.").format(row.sales_invoice)
+				)
 			number, issued = row.sales_invoice, other.posting_date
 		else:
 			number, issued = (row.invoice_number or "").strip(), row.issue_date
@@ -518,7 +552,9 @@ def credit_note_fields(doc):
 	original = doc.get("return_against")
 	external = (doc.get("custom_return_against_for_einvoice") or "").strip()
 	if original:
-		values = frappe.db.get_value(doc.doctype, original, ["custom_document_id", "posting_date"], as_dict=True)
+		values = frappe.db.get_value(
+			doc.doctype, original, ["custom_document_id", "posting_date"], as_dict=True
+		)
 		if (values.custom_document_id or "").startswith("inv_"):
 			out.update(previous_invoice_source="ap", previous_document_id=values.custom_document_id)
 		else:
@@ -567,7 +603,9 @@ def build(doc, profile):
 		"line_items": lines,
 	}
 	if self_billed and not party_body.get("id"):
-		frappe.throw(_("Supplier {0} needs a TRN or Peppol ID before you can self-bill it.").format(party.name))
+		frappe.throw(
+			_("Supplier {0} needs a TRN or Peppol ID before you can self-bill it.").format(party.name)
+		)
 	if doc.currency != "AED":
 		if dec(doc.conversion_rate) <= 0:
 			frappe.throw(_("Enter the exchange rate to AED."))
@@ -586,7 +624,11 @@ def build(doc, profile):
 		body["notes"] = note
 
 	add_scenarios(body, doc, party, party_body, lines, profile)
-	if "identifier" not in party_body and not party_body.get("id") and body["transaction_type_code"][EXPORT] != "1":
+	if (
+		"identifier" not in party_body
+		and not party_body.get("id")
+		and body["transaction_type_code"][EXPORT] != "1"
+	):
 		frappe.throw(_("{0} has no TRN, Peppol ID or other registration number.").format(party.name))
 
 	prefix = "/self-billing" if self_billed else ""

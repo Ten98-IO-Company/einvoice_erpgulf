@@ -14,11 +14,11 @@ import time
 
 import frappe
 import requests
-from einvoice_erpgulf.core.base import BaseAdapter
 from frappe import _
 from frappe.utils import add_days, now_datetime, nowdate
 from lxml import etree
 
+from einvoice_erpgulf.core.base import BaseAdapter
 from einvoice_erpgulf.countries.ae.providers.wafeq import payload
 
 PROVIDER = "Wafeq FZ-LLC"
@@ -60,7 +60,11 @@ def unwrap(content):
 	except etree.XMLSyntaxError:
 		raise WafeqError(_("Wafeq returned something that is not an e-invoice.")) from None
 	if etree.QName(root).localname == "StandardBusinessDocument":
-		inner = [n for n in root if isinstance(n.tag, str) and etree.QName(n).localname in ("Invoice", "CreditNote")]
+		inner = [
+			n
+			for n in root
+			if isinstance(n.tag, str) and etree.QName(n).localname in ("Invoice", "CreditNote")
+		]
 		if not inner:
 			raise WafeqError(_("The Peppol message has no invoice inside."))
 		root = inner[0]
@@ -76,13 +80,17 @@ def explain(body):
 		return detail.get("message") or detail.get("code") or json.dumps(detail)[:500]
 	if isinstance(detail, list):
 		return "; ".join(
-			f"{'.'.join(str(p) for p in d.get('loc', [])[1:])}: {d.get('msg')}" for d in detail if isinstance(d, dict)
+			f"{'.'.join(str(p) for p in d.get('loc', [])[1:])}: {d.get('msg')}"
+			for d in detail
+			if isinstance(d, dict)
 		)
 	if detail:
 		return str(detail)
 	problems = body.get("errors") or body.get("validation_errors") or []
 	if problems:
-		return "; ".join(str(p.get("message") or p.get("code")) if isinstance(p, dict) else str(p) for p in problems)
+		return "; ".join(
+			str(p.get("message") or p.get("code")) if isinstance(p, dict) else str(p) for p in problems
+		)
 	return str(body.get("error") or body.get("status") or _("No reason given"))
 
 
@@ -118,14 +126,18 @@ class WafeqAdapter(BaseAdapter):
 		if environment == "Production" and not key.startswith("pk_live_"):
 			frappe.throw(_("The environment is Production, but this is not a Live Wafeq key."))
 		if environment != "Production" and key.startswith("pk_live_"):
-			frappe.throw(_("This is a Live Wafeq key. Set the environment to Production, or use the Sandbox key."))
+			frappe.throw(
+				_("This is a Live Wafeq key. Set the environment to Production, or use the Sandbox key.")
+			)
 		return key
 
 	def _tin(self):
 		raw = (self.settings.get("participant_id") or self.settings.get("trn") or "").split(":")[-1]
 		tin = "".join(c for c in raw if c.isdigit())[:10]
 		if len(tin) != 10:
-			frappe.throw(_("Enter the Participant ID on E-Invoice Provider Settings: 0235: and the 10-digit TIN."))
+			frappe.throw(
+				_("Enter the Participant ID on E-Invoice Provider Settings: 0235: and the 10-digit TIN.")
+			)
 		return tin
 
 	def _http(self, method, path, headers=None, **kwargs):
@@ -162,7 +174,10 @@ class WafeqAdapter(BaseAdapter):
 		mine.sort(key=lambda g: len(set(SCOPES) & set(g.get("scopes") or [])), reverse=True)
 		if not mine:
 			raise WafeqError(_("TIN {0} is not connected to this Wafeq account.").format(tin))
-		grant = {k: mine[0].get(k) for k in ("grant_id", "taxpayer_id", "taxpayer_name", "taxpayer_status", "scopes")}
+		grant = {
+			k: mine[0].get(k)
+			for k in ("grant_id", "taxpayer_id", "taxpayer_name", "taxpayer_status", "scopes")
+		}
 		frappe.cache.set_value(cache_key, grant, expires_in_sec=6 * 3600)
 		return grant
 
@@ -204,7 +219,9 @@ class WafeqAdapter(BaseAdapter):
 				response.get("environment"), profile.get("legal_name"), profile.get("vat_number")
 			)
 			if missing:
-				message += " " + _("Missing permission: {0}. Connect the company to Wafeq again.").format(", ".join(missing))
+				message += " " + _("Missing permission: {0}. Connect the company to Wafeq again.").format(
+					", ".join(missing)
+				)
 			elif not ok:
 				message += " " + _("The connection is {0}, not active.").format(grant.get("taxpayer_status"))
 		except frappe.ValidationError as e:
@@ -277,7 +294,10 @@ class WafeqAdapter(BaseAdapter):
 			# An ordinary supplier bill. The supplier sends the e-invoice, not us.
 			if not document_id_of(doc) and doc.get("custom_document_id"):
 				doc.db_set("custom_document_id", None, update_modified=False)  # stops the status poll
-			return 204, {"skipped": True, "message": _("Supplier bill saved. Only self-billed invoices are sent.")}
+			return 204, {
+				"skipped": True,
+				"message": _("Supplier bill saved. Only self-billed invoices are sent."),
+			}
 
 		path, body = payload.build(doc, self.profile)
 		previous = document_id_of(doc)
@@ -285,7 +305,9 @@ class WafeqAdapter(BaseAdapter):
 			detail = self.get_json(f"/invoices/{previous}")
 			recovery = detail.get("reporting_recovery") or {}
 			if recovery.get("state") not in RECOVERABLE:
-				raise WafeqError(_("{0} was already sent to Wafeq and cannot be sent again.").format(doc.name))
+				raise WafeqError(
+					_("{0} was already sent to Wafeq and cannot be sent again.").format(doc.name)
+				)
 			body["corrects_document_id"] = previous
 
 		key = self._idempotency_key(doc, body)
@@ -296,12 +318,24 @@ class WafeqAdapter(BaseAdapter):
 		answer = _json(r)
 		code = error_code(answer)
 
-		if code in ("duplicate_number", "document_already_submitted", "idempotency_unconfirmed", "idempotency_key_reused"):
+		if code in (
+			"duplicate_number",
+			"document_already_submitted",
+			"idempotency_unconfirmed",
+			"idempotency_key_reused",
+		):
 			sent = self.find_sent(doc)
 			if sent and sent.get("id") != previous:
-				return 201, {"success": True, "status": sent.get("status"), "document_id": sent["id"], "recovered": True}
+				return 201, {
+					"success": True,
+					"status": sent.get("status"),
+					"document_id": sent["id"],
+					"recovered": True,
+				}
 			if code == "idempotency_unconfirmed":
-				raise WafeqUnavailable(_("Wafeq is not sure it received this invoice. Do not send it again; ask Wafeq support."))
+				raise WafeqUnavailable(
+					_("Wafeq is not sure it received this invoice. Do not send it again; ask Wafeq support.")
+				)
 
 		if r.status_code == 429 or r.status_code >= 500 or code == "idempotency_in_progress":
 			raise WafeqUnavailable(_("Wafeq is busy: {0} Send it again later.").format(explain(answer)))
@@ -321,10 +355,14 @@ class WafeqAdapter(BaseAdapter):
 			except WafeqUnavailable:
 				if wait is None:
 					raise WafeqUnavailable(
-						_("Wafeq did not answer, so it is not known if it received the invoice. Sending it again is safe.")
+						_(
+							"Wafeq did not answer, so it is not known if it received the invoice. Sending it again is safe."
+						)
 					) from None
 			else:
-				retry = r.status_code in (429, 502, 503, 504) or error_code(_json(r)) == "idempotency_in_progress"
+				retry = (
+					r.status_code in (429, 502, 503, 504) or error_code(_json(r)) == "idempotency_in_progress"
+				)
 				if not retry or wait is None:
 					return r
 			time.sleep(wait)
@@ -334,7 +372,7 @@ class WafeqAdapter(BaseAdapter):
 		if not isinstance(answer, dict) or not answer.get("document_id"):
 			return False
 		# "failed" with an ID: the delivery failed, but Wafeq has it and reports it
-		return answer.get("status") in ACCEPTED + ("failed",) or bool(answer.get("recovered"))
+		return answer.get("status") in (*ACCEPTED, "failed") or bool(answer.get("recovered"))
 
 	def parse_submit_response(self, status_code, response_data):
 		body = response_data if isinstance(response_data, dict) else {}
@@ -352,7 +390,11 @@ class WafeqAdapter(BaseAdapter):
 	def get_document_status(self, doctype, doc):
 		document_id = document_id_of(doc)
 		if not document_id:
-			return {"http_status": None, "response": {"message": _("Not sent to Wafeq.")}, "reporting_status": None}
+			return {
+				"http_status": None,
+				"response": {"message": _("Not sent to Wafeq.")},
+				"reporting_status": None,
+			}
 		body = self.get_json(f"/invoices/{document_id}")
 		self._note_outcome(doctype, doc, body)
 		return {"http_status": 200, "response": body}
@@ -370,7 +412,9 @@ class WafeqAdapter(BaseAdapter):
 		delivery, report = body.get("delivery_status"), body.get("tdd_status")
 		recovery = (body.get("reporting_recovery") or {}).get("state")
 		if recovery in RECOVERABLE and doc.get("custom_einvoice_status") != "Not Submitted":
-			doc.db_set("custom_einvoice_status", "Not Submitted", update_modified=False)  # brings back the send button
+			doc.db_set(
+				"custom_einvoice_status", "Not Submitted", update_modified=False
+			)  # brings back the send button
 		if delivery not in DELIVERY_PROBLEMS and report not in ("rejected", "withdrawn", "unresolved"):
 			return
 		reason = body.get("delivery_reason_text") or body.get("delivery_reason_code") or "-"
@@ -395,7 +439,9 @@ class WafeqAdapter(BaseAdapter):
 			try:
 				r = requests.get(location, timeout=TIMEOUT)
 			except requests.RequestException as e:
-				raise WafeqUnavailable(_("The XML could not be downloaded ({0}).").format(type(e).__name__)) from None
+				raise WafeqUnavailable(
+					_("The XML could not be downloaded ({0}).").format(type(e).__name__)
+				) from None
 		if not r.ok:
 			raise WafeqError(explain(_json(r)))
 		return unwrap(r.content)
@@ -413,7 +459,9 @@ class WafeqAdapter(BaseAdapter):
 
 	# ---------------------------------------------------------- webhooks
 	def get_webhook_listener_url(self):
-		return frappe.utils.get_url("/api/method/einvoice_erpgulf.countries.ae.providers.wafeq.webhook.listener")
+		return frappe.utils.get_url(
+			"/api/method/einvoice_erpgulf.countries.ae.providers.wafeq.webhook.listener"
+		)
 
 	def register_webhook(self):
 		return {
@@ -429,7 +477,11 @@ class WafeqAdapter(BaseAdapter):
 		return self.get_subscription()
 
 	def get_webhook_deliveries(self):
-		return {"message": _("Received events are in E-Invoice Webhook Log. Wafeq shows its side under Developer > Events.")}
+		return {
+			"message": _(
+				"Received events are in E-Invoice Webhook Log. Wafeq shows its side under Developer > Events."
+			)
+		}
 
 	# ---------------------------------------------------------- lists, for reconcile.py
 	def recent(self, direction, days=7):

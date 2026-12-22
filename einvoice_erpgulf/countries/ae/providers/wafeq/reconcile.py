@@ -5,8 +5,8 @@ an invoice Wafeq accepted while its answer got lost, a report that changed
 after it was final, and a supplier invoice whose event never arrived."""
 
 import frappe
-from einvoice_erpgulf.core.registry import get_adapter
 
+from einvoice_erpgulf.core.registry import get_adapter
 from einvoice_erpgulf.countries.ae.providers.wafeq.adapter import PROVIDER
 from einvoice_erpgulf.countries.ae.providers.wafeq.incoming import DOCTYPE, store
 from einvoice_erpgulf.countries.ae.providers.wafeq.webhook import SETTINGS, refresh
@@ -15,7 +15,9 @@ KINDS = {"SI": "Sales Invoice", "PI": "Purchase Invoice"}
 
 
 def reconcile_all():
-	for row in frappe.get_all(SETTINGS, filters={"provider": PROVIDER, "enabled": 1}, fields=["name", "company"]):
+	for row in frappe.get_all(
+		SETTINGS, filters={"provider": PROVIDER, "enabled": 1}, fields=["name", "company"]
+	):
 		if frappe.db.get_value("Company", row.company, "custom_einvoice_enabled") != 1:
 			continue
 		if frappe.db.get_value("Company", row.company, "custom_einvoice_provider") != PROVIDER:
@@ -58,7 +60,11 @@ def outgoing(adapter):
 			frappe.db.set_value(
 				doc.doctype,
 				doc.name,
-				{"custom_document_id": item["id"], "custom_einvoice_status": "Success", "custom_reporting_status": "pending"},
+				{
+					"custom_document_id": item["id"],
+					"custom_einvoice_status": "Success",
+					"custom_reporting_status": "pending",
+				},
 				update_modified=False,
 			)
 			refresh(item["id"])
@@ -69,4 +75,8 @@ def outgoing(adapter):
 def incoming(adapter):
 	for item in adapter.recent("inbound"):
 		if not frappe.db.exists(DOCTYPE, {"document_id": item["id"]}):
-			store(adapter, item["id"], {k: item.get(k) for k in ("id", "invoice_number", "seller_id", "currency")})
+			store(
+				adapter,
+				item["id"],
+				{k: item.get(k) for k in ("id", "invoice_number", "seller_id", "currency")},
+			)

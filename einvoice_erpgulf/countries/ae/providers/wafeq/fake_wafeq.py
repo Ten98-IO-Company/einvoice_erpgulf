@@ -11,7 +11,7 @@ import requests
 from jsonschema import Draft202012Validator
 
 SPEC_URL = "https://api.wafeq.com/ae/v1/openapi.json"
-TIN = "1998323446"
+TIN = "1999200000"
 SCHEMAS = {
 	"/invoices": "InvoiceRequest",
 	"/credit-notes": "CreditNoteRequest",
@@ -40,7 +40,9 @@ def totals(body):
 	assert body["tax_amount_type"] == "TAX_EXCLUSIVE"
 	buckets = {}
 	for x in body["line_items"]:
-		net = D(x["quantity"]) * D(x["unit_price"]) - sum((D(d["amount"]) for d in x.get("discounts", [])), D(0))
+		net = D(x["quantity"]) * D(x["unit_price"]) - sum(
+			(D(d["amount"]) for d in x.get("discounts", [])), D(0)
+		)
 		k = (x["tax_category"], x["tax_percent"])
 		buckets[k] = buckets.get(k, D(0)) + q(net)
 	for d in body.get("discounts", []):
@@ -71,7 +73,9 @@ class FakeWafeq:
 
 	def validate(self, name, body):
 		schema = {"$ref": f"#/components/schemas/{name}", "components": self.spec["components"]}
-		problems = [f"{list(e.path)}: {e.message[:200]}" for e in Draft202012Validator(schema).iter_errors(body)]
+		problems = [
+			f"{list(e.path)}: {e.message[:200]}" for e in Draft202012Validator(schema).iter_errors(body)
+		]
 		unknown = set(body) - set(self.spec["components"]["schemas"][name]["properties"])
 		return problems + [f"unknown field {u}" for u in unknown]
 
@@ -86,7 +90,14 @@ class FakeWafeq:
 		if not any(buyer.get(k) for k in ("id", "vat_number", "identifier")) and flags[7] != "1":
 			out.append("SCH:ibr-135-ae")
 		if buyer["address"]["country"] == "AE" and buyer["address"]["country_subentity"] not in (
-			"AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"):
+			"AUH",
+			"DXB",
+			"SHJ",
+			"AJM",
+			"UAQ",
+			"RAK",
+			"FUJ",
+		):
 			out.append("invalid_emirate")
 		if body["currency"] != "AED" and not body.get("currency_exchange_rate"):
 			out.append("currency_exchange_rate is required")
@@ -110,7 +121,9 @@ class FakeWafeq:
 			out.append("N goes with the margin flag")
 		if any(x["tax_category"] == "N" and x["tax_percent"] != 5 for x in body["line_items"]):
 			out.append("N needs 5")
-		if body.get("tax_point_date") and (body["tax_point_date"] >= body["issue_date"] or path == "/credit-notes"):
+		if body.get("tax_point_date") and (
+			body["tax_point_date"] >= body["issue_date"] or path == "/credit-notes"
+		):
 			out.append("tax_point_date")
 		if path.endswith("credit-notes"):
 			if "due_date" in body or "payment_means" in body:
@@ -129,13 +142,29 @@ class FakeWafeq:
 		if headers["Authorization"] != "Api-Key pk_test_abc":
 			return Response(401, {"detail": "Invalid API key"})
 		if path == "/grants":
-			return Response(200, [
-				{"grant_id": "tgr_other", "taxpayer_id": "txpay_other", "tin": "1000000000", "scopes": []},
-				{"grant_id": "tgr_1", "taxpayer_id": "txpay_1", "tin": TIN, "taxpayer_status": "active",
-				 "scopes": ["invoices:write", "invoices:read", "inbound:read", "taxpayer:read"]}])
+			return Response(
+				200,
+				[
+					{
+						"grant_id": "tgr_other",
+						"taxpayer_id": "txpay_other",
+						"tin": "1000000000",
+						"scopes": [],
+					},
+					{
+						"grant_id": "tgr_1",
+						"taxpayer_id": "txpay_1",
+						"tin": TIN,
+						"taxpayer_status": "active",
+						"scopes": ["invoices:write", "invoices:read", "inbound:read", "taxpayer:read"],
+					},
+				],
+			)
 		assert headers["x-ae-taxpayer-id"] == "txpay_1" and headers["x-ae-grant-id"] == "tgr_1"
 		if path == "/settings/profile":
-			return Response(200, {"environment": "sandbox", "profile": {"legal_name": "Ten98 Sandbox", "vat_number": "1"}})
+			return Response(
+				200, {"environment": "sandbox", "profile": {"legal_name": "Test Company", "vat_number": "1"}}
+			)
 		if method == "POST":
 			check = path.endswith("/validate")
 			base = path.removesuffix("/validate")
@@ -146,12 +175,20 @@ class FakeWafeq:
 				return Response(422, {"detail": [{"loc": ["body"], "msg": p} for p in problems]})
 			broken = self.rules(base, body)
 			if check:
-				return Response(200, {"valid": not broken, "errors": [{"code": b, "message": b} for b in broken]})
+				return Response(
+					200, {"valid": not broken, "errors": [{"code": b, "message": b} for b in broken]}
+				)
 			return self.submit(base, body, headers, broken)
 		if path in SCHEMAS:
-			items = [d for d in self.docs.values() if d["_list"] == path and d["direction"] == params["direction"]
-					 and d["issue_date"] >= params.get("date_from", "") and d["issue_date"] <= params.get("date_to", "9")]
-			return Response(200, {"items": items[params["offset"]:][:params["limit"]], "total": len(items)})
+			items = [
+				d
+				for d in self.docs.values()
+				if d["_list"] == path
+				and d["direction"] == params["direction"]
+				and d["issue_date"] >= params.get("date_from", "")
+				and d["issue_date"] <= params.get("date_to", "9")
+			]
+			return Response(200, {"items": items[params["offset"] :][: params["limit"]], "total": len(items)})
 		if path.endswith("/xml"):
 			return Response(302, {}, {"Location": f"https://storage.example/{path.split('/')[2]}"})
 		if path.startswith("/invoices/"):
@@ -171,15 +208,27 @@ class FakeWafeq:
 				raise requests.ReadTimeout("lost")
 			return Response(*self.keys[key])
 		number = body.get("invoice_number") or body.get("credit_note_number")
-		if any(d["invoice_number"] == number for d in self.docs.values()) and not body.get("corrects_document_id"):
+		if any(d["invoice_number"] == number for d in self.docs.values()) and not body.get(
+			"corrects_document_id"
+		):
 			answer = (200, {"success": False, "status": "duplicate_number", "error": "already used"})
 		elif broken:
 			answer = (200, {"success": False, "status": "validation_failed", "error": broken[0]})
 		else:
 			doc_id = f"inv_{len(self.docs):020d}"
-			self.docs[doc_id] = {"id": doc_id, "_list": path, "_body": body, "direction": "outbound", "status": "queued",
-				"invoice_number": number, "source_id": body["source_id"], "issue_date": body["issue_date"],
-				"tdd_status": "reporting", "delivery_status": "queued", "created_at": f"2026-12-22T10:{len(self.docs):02d}"}
+			self.docs[doc_id] = {
+				"id": doc_id,
+				"_list": path,
+				"_body": body,
+				"direction": "outbound",
+				"status": "queued",
+				"invoice_number": number,
+				"source_id": body["source_id"],
+				"issue_date": body["issue_date"],
+				"tdd_status": "reporting",
+				"delivery_status": "queued",
+				"created_at": f"2026-12-22T10:{len(self.docs):02d}",
+			}
 			answer = (202, {"success": True, "status": "queued", "document_id": doc_id, "invoice_id": number})
 		self.keys[key] = answer
 		if self.lose_answer:

@@ -13,16 +13,16 @@ from unittest.mock import patch
 
 import frappe
 import requests
-from einvoice_erpgulf.countries.ae.profile import AeProfile
 from frappe.utils import add_days, nowdate
 from pypdf import PdfWriter
 
+from einvoice_erpgulf.countries.ae.profile import AeProfile
 from einvoice_erpgulf.countries.ae.providers.wafeq import adapter as adapter_module
 from einvoice_erpgulf.countries.ae.providers.wafeq import incoming, payload, reconcile, webhook
 from einvoice_erpgulf.countries.ae.providers.wafeq.adapter import PROVIDER, WafeqError, unwrap
 from einvoice_erpgulf.countries.ae.providers.wafeq.fake_wafeq import TIN, FakeWafeq, totals
 
-COMPANY = os.environ.get("WAFEQ_TEST_COMPANY", "Ten98 Test")
+COMPANY = os.environ.get("WAFEQ_TEST_COMPANY", "Test Company LLC")
 SECRET = "whsec_" + base64.b64encode(b"a-test-secret-of-32-bytes-length").decode()
 
 
@@ -35,8 +35,15 @@ def ensure(doctype, name, **values):
 def address(title, party_type, party, **values):
 	name = f"{title}-Billing"
 	if not frappe.db.exists("Address", name):
-		frappe.get_doc({"doctype": "Address", "address_title": title, "address_type": "Billing",
-			"links": [{"link_doctype": party_type, "link_name": party}], **values}).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Address",
+				"address_title": title,
+				"address_type": "Billing",
+				"links": [{"link_doctype": party_type, "link_name": party}],
+				**values,
+			}
+		).insert()
 	return name
 
 
@@ -47,25 +54,68 @@ class Base(unittest.TestCase):
 		cls.abbr = frappe.db.get_value("Company", COMPANY, "abbr")
 		cls.vat = f"VAT 5% - {cls.abbr}"
 		row = "Wafeq Sandbox Test"
-		ensure("E-Invoice Provider Settings", row, provider_name=row, company=COMPANY, provider=PROVIDER, enabled=1,
-			custom_environment="Sandbox", auth_type="api_key", api_key="pk_test_abc", participant_id=f"0235:{TIN}",
-			base_url="https://api.wafeq.com/ae/v1", webhook_secret=SECRET)
+		ensure(
+			"E-Invoice Provider Settings",
+			row,
+			provider_name=row,
+			company=COMPANY,
+			provider=PROVIDER,
+			enabled=1,
+			custom_environment="Sandbox",
+			auth_type="api_key",
+			api_key="pk_test_abc",
+			participant_id=f"0235:{TIN}",
+			base_url="https://api.wafeq.com/ae/v1",
+			webhook_secret=SECRET,
+		)
 		cls.row = row
-		frappe.db.set_single_value("Accounts Settings", "allow_multi_currency_invoices_against_single_party_account", 1)
-		frappe.db.set_value("Company", COMPANY, {"custom_einvoice_enabled": 1, "custom_einvoice_provider": PROVIDER})
+		frappe.db.set_single_value(
+			"Accounts Settings", "allow_multi_currency_invoices_against_single_party_account", 1
+		)
+		frappe.db.set_value(
+			"Company", COMPANY, {"custom_einvoice_enabled": 1, "custom_einvoice_provider": PROVIDER}
+		)
 		frappe.clear_cache()
 		for item in ("Consulting", "Software Licence"):
 			ensure("Item", item, item_code=item, item_group="Services", stock_uom="Nos", is_stock_item=0)
-		ensure("Item", "Hourly Work", item_code="Hourly Work", item_group="Services", stock_uom="Hour", is_stock_item=0)
-		ensure("Item", "Phone", item_code="Phone", item_group="Products", stock_uom="Nos", is_stock_item=0,
-			barcodes=[{"barcode": "9520123456788"}])
+		ensure(
+			"Item",
+			"Hourly Work",
+			item_code="Hourly Work",
+			item_group="Services",
+			stock_uom="Hour",
+			is_stock_item=0,
+		)
+		ensure(
+			"Item",
+			"Phone",
+			item_code="Phone",
+			item_group="Products",
+			stock_uom="Nos",
+			is_stock_item=0,
+			barcodes=[{"barcode": "9520123456788"}],
+		)
 		uae = dict(country="United Arab Emirates", emirate="Dubai", city="Dubai")
-		ensure("Customer", "Local LLC", customer_name="Local LLC", tax_id="199920010000003",
-			custom_trade_license_number="CN-1", custom_legal_registration_authority="DET")
+		ensure(
+			"Customer",
+			"Local LLC",
+			customer_name="Local LLC",
+			tax_id="199920010000003",
+			custom_trade_license_number="CN-1",
+			custom_legal_registration_authority="DET",
+		)
 		cls.local = address("Local LLC", "Customer", "Local LLC", address_line1="Al Quoz 3", **uae)
 		ensure("Customer", "London Ltd", customer_name="London Ltd")
-		cls.london = address("London Ltd", "Customer", "London Ltd", address_line1="1 King St", city="London",
-			state="Greater London", country="United Kingdom", pincode="SW1 1AA")
+		cls.london = address(
+			"London Ltd",
+			"Customer",
+			"London Ltd",
+			address_line1="1 King St",
+			city="London",
+			state="Greater London",
+			country="United Kingdom",
+			pincode="SW1 1AA",
+		)
 		ensure("Customer", "Nobody LLC", customer_name="Nobody LLC")
 		cls.nobody = address("Nobody LLC", "Customer", "Nobody LLC", address_line1="Deira", **uae)
 		ensure("Supplier", "Supplier LLC", supplier_name="Supplier LLC", tax_id="100000000100003")
@@ -75,27 +125,52 @@ class Base(unittest.TestCase):
 	def setUp(self):
 		self.wafeq = FakeWafeq() if not hasattr(Base, "spec") else None
 		if self.wafeq is None:
-			with patch("einvoice_erpgulf.countries.ae.providers.wafeq.fake_wafeq.load_spec", lambda: Base.spec):
+			with patch(
+				"einvoice_erpgulf.countries.ae.providers.wafeq.fake_wafeq.load_spec", lambda: Base.spec
+			):
 				self.wafeq = FakeWafeq()
 		Base.spec = self.wafeq.spec
 		frappe.cache.delete_keys("wafeq_grant")
-		for p in (patch.object(adapter_module.requests, "request", self.wafeq.request),
-				  patch.object(adapter_module.requests, "get", self.wafeq.get),
-				  patch.object(adapter_module.time, "sleep", lambda s: None)):
+		for p in (
+			patch.object(adapter_module.requests, "request", self.wafeq.request),
+			patch.object(adapter_module.requests, "get", self.wafeq.get),
+			patch.object(adapter_module.time, "sleep", lambda s: None),
+		):
 			p.start()
 			self.addCleanup(p.stop)
 		frappe.local.message_log = []
 
 	def invoice(self, items=None, vat=True, customer="Local LLC", inclusive=0, save=True, **values):
-		doc = frappe.get_doc({"doctype": "Sales Invoice", "company": COMPANY, "customer": customer,
-			"customer_address": {"Local LLC": self.local, "London Ltd": self.london, "Nobody LLC": self.nobody}[customer],
-			"posting_date": nowdate(), "due_date": add_days(nowdate(), 30), "set_posting_time": 1,
-			"custom_vat_category": "S - Standard rated", **values})
+		doc = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": COMPANY,
+				"customer": customer,
+				"customer_address": {
+					"Local LLC": self.local,
+					"London Ltd": self.london,
+					"Nobody LLC": self.nobody,
+				}[customer],
+				"posting_date": nowdate(),
+				"due_date": add_days(nowdate(), 30),
+				"set_posting_time": 1,
+				"custom_vat_category": "S - Standard rated",
+				**values,
+			}
+		)
 		for i in items or [{"item_code": "Consulting", "qty": 10, "rate": 450}]:
 			doc.append("items", i)
 		if vat:
-			doc.append("taxes", {"charge_type": "On Net Total", "account_head": self.vat, "rate": 5,
-				"description": "VAT 5%", "included_in_print_rate": inclusive})
+			doc.append(
+				"taxes",
+				{
+					"charge_type": "On Net Total",
+					"account_head": self.vat,
+					"rate": 5,
+					"description": "VAT 5%",
+					"included_in_print_rate": inclusive,
+				},
+			)
 		return doc.insert() if save else doc
 
 	def sent(self, doc):
@@ -104,7 +179,9 @@ class Base(unittest.TestCase):
 
 	def assert_books_match(self, doc, body=None):
 		_net, vat, due = totals(body or self.sent(doc))
-		self.assertEqual(due, abs(Decimal(str(doc.rounded_total or doc.grand_total))).quantize(Decimal("0.01")))
+		self.assertEqual(
+			due, abs(Decimal(str(doc.rounded_total or doc.grand_total))).quantize(Decimal("0.01"))
+		)
 		self.assertLessEqual(abs(vat - abs(Decimal(str(doc.total_taxes_and_charges)))), Decimal("0.02"))
 
 
@@ -116,7 +193,9 @@ class TestSelling(Base):
 		self.assertEqual((doc.custom_einvoice_status, doc.custom_reporting_status), ("Success", "pending"))
 		self.assertEqual(body["customer"]["id"], "0235:1999200100")
 		self.assertEqual(body["customer"]["vat_number"], "199920010000003")
-		self.assertEqual(body["customer"]["legal_registration"], {"type": "TL", "id": "CN-1", "authority": "DET"})
+		self.assertEqual(
+			body["customer"]["legal_registration"], {"type": "TL", "id": "CN-1", "authority": "DET"}
+		)
 		self.assertEqual(body["transaction_type_code"], "00000000")
 		self.assertNotIn("supplier", body)
 		self.assert_books_match(doc)
@@ -125,20 +204,62 @@ class TestSelling(Base):
 
 	def test_amounts(self):
 		cases = {
-			"line discount": dict(items=[{"item_code": "Consulting", "qty": 3, "price_list_rate": 100, "discount_percentage": 10}]),
-			"awkward prices": dict(items=[{"item_code": "Hourly Work", "qty": 3.333, "rate": 1.15},
-				{"item_code": "Software Licence", "qty": 7, "rate": 33.33}, {"item_code": "Phone", "qty": 1, "rate": 0.1}]),
-			"invoice discount before VAT": dict(additional_discount_percentage=7.5, apply_discount_on="Net Total",
-				items=[{"item_code": "Consulting", "qty": 3, "rate": 99.99}, {"item_code": "Phone", "qty": 2, "rate": 10.05}]),
-			"invoice discount after VAT": dict(discount_amount=100, apply_discount_on="Grand Total",
-				items=[{"item_code": "Consulting", "qty": 1, "rate": 1000}, {"item_code": "Phone", "qty": 3, "rate": 77.77}]),
-			"prices with VAT": dict(inclusive=1, items=[{"item_code": "Consulting", "qty": 1, "rate": 0.10},
-				{"item_code": "Phone", "qty": 3, "rate": 105}, {"item_code": "Phone", "qty": 7, "rate": 19.99}]),
-			"prices with VAT and discounts": dict(inclusive=1, discount_amount=10.5, apply_discount_on="Grand Total",
-				items=[{"item_code": "Phone", "qty": 3, "price_list_rate": 105, "discount_percentage": 12.5},
-					{"item_code": "Consulting", "qty": 2, "rate": 19.99}]),
-			"free item": dict(items=[{"item_code": "Consulting", "qty": 1, "rate": 500}, {"item_code": "Phone", "qty": 1, "rate": 0}]),
-			"dollars": dict(currency="USD", conversion_rate=3.6725, items=[{"item_code": "Consulting", "qty": 3, "rate": 333.33}]),
+			"line discount": dict(
+				items=[
+					{"item_code": "Consulting", "qty": 3, "price_list_rate": 100, "discount_percentage": 10}
+				]
+			),
+			"awkward prices": dict(
+				items=[
+					{"item_code": "Hourly Work", "qty": 3.333, "rate": 1.15},
+					{"item_code": "Software Licence", "qty": 7, "rate": 33.33},
+					{"item_code": "Phone", "qty": 1, "rate": 0.1},
+				]
+			),
+			"invoice discount before VAT": dict(
+				additional_discount_percentage=7.5,
+				apply_discount_on="Net Total",
+				items=[
+					{"item_code": "Consulting", "qty": 3, "rate": 99.99},
+					{"item_code": "Phone", "qty": 2, "rate": 10.05},
+				],
+			),
+			"invoice discount after VAT": dict(
+				discount_amount=100,
+				apply_discount_on="Grand Total",
+				items=[
+					{"item_code": "Consulting", "qty": 1, "rate": 1000},
+					{"item_code": "Phone", "qty": 3, "rate": 77.77},
+				],
+			),
+			"prices with VAT": dict(
+				inclusive=1,
+				items=[
+					{"item_code": "Consulting", "qty": 1, "rate": 0.10},
+					{"item_code": "Phone", "qty": 3, "rate": 105},
+					{"item_code": "Phone", "qty": 7, "rate": 19.99},
+				],
+			),
+			"prices with VAT and discounts": dict(
+				inclusive=1,
+				discount_amount=10.5,
+				apply_discount_on="Grand Total",
+				items=[
+					{"item_code": "Phone", "qty": 3, "price_list_rate": 105, "discount_percentage": 12.5},
+					{"item_code": "Consulting", "qty": 2, "rate": 19.99},
+				],
+			),
+			"free item": dict(
+				items=[
+					{"item_code": "Consulting", "qty": 1, "rate": 500},
+					{"item_code": "Phone", "qty": 1, "rate": 0},
+				]
+			),
+			"dollars": dict(
+				currency="USD",
+				conversion_rate=3.6725,
+				items=[{"item_code": "Consulting", "qty": 3, "rate": 333.33}],
+			),
 		}
 		for name, case in cases.items():
 			with self.subTest(name):
@@ -154,12 +275,25 @@ class TestSelling(Base):
 		"""ERPNext's own totals against an independent sum of what we send."""
 		rng = random.Random(1098)
 		for n in range(400):
-			items = [{"item_code": rng.choice(["Hourly Work", "Consulting"]), "price_list_rate": round(rng.uniform(0.05, 9000), 2),
-				"discount_percentage": rng.choice([0, 0, 5, 12.5, 33.33])} for _i in range(rng.randint(1, 8))]
+			items = [
+				{
+					"item_code": rng.choice(["Hourly Work", "Consulting"]),
+					"price_list_rate": round(rng.uniform(0.05, 9000), 2),
+					"discount_percentage": rng.choice([0, 0, 5, 12.5, 33.33]),
+				}
+				for _i in range(rng.randint(1, 8))
+			]
 			for i in items:
-				i["qty"] = round(rng.uniform(0.1, 60), 3) if i["item_code"] == "Hourly Work" else rng.randint(1, 60)
+				i["qty"] = (
+					round(rng.uniform(0.1, 60), 3) if i["item_code"] == "Hourly Work" else rng.randint(1, 60)
+				)
 			extra = rng.choice([{}, {}, {"additional_discount_percentage": rng.choice([3, 7.5, 50])}])
-			values = dict(items=items, inclusive=rng.randint(0, 1), apply_discount_on=rng.choice(["Net Total", "Grand Total"]), **extra)
+			values = dict(
+				items=items,
+				inclusive=rng.randint(0, 1),
+				apply_discount_on=rng.choice(["Net Total", "Grand Total"]),
+				**extra,
+			)
 			doc = self.invoice(save=False, **values)
 			doc.set_missing_values()
 			doc.run_method("calculate_taxes_and_totals")
@@ -169,7 +303,13 @@ class TestSelling(Base):
 			self.assert_books_match(doc, body)
 
 	def test_export(self):
-		doc = self.invoice(customer="London Ltd", vat=False, custom_vat_category="Z - Zero rated", currency="USD", conversion_rate=3.6725)
+		doc = self.invoice(
+			customer="London Ltd",
+			vat=False,
+			custom_vat_category="Z - Zero rated",
+			currency="USD",
+			conversion_rate=3.6725,
+		)
 		doc.submit()
 		body = self.sent(doc)
 		self.assertEqual(body["transaction_type_code"], "00000001")
@@ -179,34 +319,66 @@ class TestSelling(Base):
 		self.assert_books_match(doc)
 
 	def test_free_zone_and_export_together(self):
-		doc = self.invoice(customer="London Ltd", vat=False, custom_vat_category="Z - Zero rated",
-			custom_invoice_transaction_type_code="1XXXXXX : Free trade zone transaction")
+		doc = self.invoice(
+			customer="London Ltd",
+			vat=False,
+			custom_vat_category="Z - Zero rated",
+			custom_invoice_transaction_type_code="1XXXXXX : Free trade zone transaction",
+		)
 		doc.submit()
 		body = self.sent(doc)
 		self.assertEqual(body["transaction_type_code"], "10000001")
 		self.assertEqual(body["beneficiary"]["identifier"], "London Ltd")
 
 	def test_mixed_vat_and_reverse_charge(self):
-		for title, values in {"Exempt T": ("E - Exempt from tax", "DL8.46.1 - Certain financial services", None),
-				"RCM T": ("AE - VAT Reverse Charge", None, "DL8.48.8.2 - Electronic Devices")}.items():
-			ensure("Item Tax Template", f"{title} - {self.abbr}", title=title, company=COMPANY, custom_vat_category=values[0],
-				custom_vat_exemption_reason_code=values[1], custom_rcm_nature_code=values[2],
-				taxes=[{"tax_type": self.vat, "tax_rate": 0}])
-		doc = self.invoice(items=[{"item_code": "Consulting", "qty": 1, "rate": 1000},
-			{"item_code": "Software Licence", "qty": 1, "rate": 200, "item_tax_template": f"Exempt T - {self.abbr}"},
-			{"item_code": "Phone", "qty": 4, "rate": 1800, "item_tax_template": f"RCM T - {self.abbr}"}],
-			additional_discount_percentage=5, apply_discount_on="Net Total")
+		for title, values in {
+			"Exempt T": ("E - Exempt from tax", "DL8.46.1 - Certain financial services", None),
+			"RCM T": ("AE - VAT Reverse Charge", None, "DL8.48.8.2 - Electronic Devices"),
+		}.items():
+			ensure(
+				"Item Tax Template",
+				f"{title} - {self.abbr}",
+				title=title,
+				company=COMPANY,
+				custom_vat_category=values[0],
+				custom_vat_exemption_reason_code=values[1],
+				custom_rcm_nature_code=values[2],
+				taxes=[{"tax_type": self.vat, "tax_rate": 0}],
+			)
+		doc = self.invoice(
+			items=[
+				{"item_code": "Consulting", "qty": 1, "rate": 1000},
+				{
+					"item_code": "Software Licence",
+					"qty": 1,
+					"rate": 200,
+					"item_tax_template": f"Exempt T - {self.abbr}",
+				},
+				{"item_code": "Phone", "qty": 4, "rate": 1800, "item_tax_template": f"RCM T - {self.abbr}"},
+			],
+			additional_discount_percentage=5,
+			apply_discount_on="Net Total",
+		)
 		doc.submit()
 		lines = self.sent(doc)["line_items"]
 		self.assertEqual([x["tax_category"] for x in lines], ["S", "E", "AE"])
 		self.assertEqual(lines[1]["tax_exemption_reason_code"], "DL8.46.1")
-		self.assertEqual((lines[2]["reverse_charge_goods_type"], lines[2]["gtin"]), ("DL8.48.8.2", "9520123456788"))
+		self.assertEqual(
+			(lines[2]["reverse_charge_goods_type"], lines[2]["gtin"]), ("DL8.48.8.2", "9520123456788")
+		)
 		self.assert_books_match(doc)
 
 	def test_wrong_invoices_are_stopped_before_submit(self):
 		charge = self.invoice(save=False)
-		charge.append("taxes", {"charge_type": "Actual", "account_head": f"Freight and Forwarding Charges - {self.abbr}",
-			"tax_amount": 50, "description": "Delivery"})
+		charge.append(
+			"taxes",
+			{
+				"charge_type": "Actual",
+				"account_head": f"Freight and Forwarding Charges - {self.abbr}",
+				"tax_amount": 50,
+				"description": "Delivery",
+			},
+		)
 		charge.insert()
 		cases = (
 			(self.invoice(vat=False), "VAT on this invoice"),
@@ -227,33 +399,76 @@ class TestSelling(Base):
 		freight = f"Freight and Forwarding Charges - {self.abbr}"
 		for name, values, vat in (
 			("with VAT", {}, True),
-			("with VAT and discount", dict(additional_discount_percentage=10, apply_discount_on="Net Total"), True),
-			("with VAT and discount on the total", dict(discount_amount=100, apply_discount_on="Grand Total"), True),
+			(
+				"with VAT and discount",
+				dict(additional_discount_percentage=10, apply_discount_on="Net Total"),
+				True,
+			),
+			(
+				"with VAT and discount on the total",
+				dict(discount_amount=100, apply_discount_on="Grand Total"),
+				True,
+			),
 			("zero-rated", dict(custom_vat_category="Z - Zero rated"), False),
 		):
 			with self.subTest(name):
 				doc = self.invoice(vat=False, save=False, **values)
-				doc.append("taxes", {"charge_type": "Actual", "account_head": freight, "tax_amount": 50.55, "description": "Delivery"})
+				doc.append(
+					"taxes",
+					{
+						"charge_type": "Actual",
+						"account_head": freight,
+						"tax_amount": 50.55,
+						"description": "Delivery",
+					},
+				)
 				if vat:
-					doc.append("taxes", {"charge_type": "On Previous Row Total", "row_id": 1, "account_head": self.vat, "rate": 5, "description": "VAT 5%"})
+					doc.append(
+						"taxes",
+						{
+							"charge_type": "On Previous Row Total",
+							"row_id": 1,
+							"account_head": self.vat,
+							"rate": 5,
+							"description": "VAT 5%",
+						},
+					)
 				doc.insert()
 				doc.submit()
 				body = self.sent(doc)
-				self.assertEqual((body["charges"][0]["amount"], body["charges"][0]["tax_category"]), ("50.55", "S" if vat else "Z"))
+				self.assertEqual(
+					(body["charges"][0]["amount"], body["charges"][0]["tax_category"]),
+					("50.55", "S" if vat else "Z"),
+				)
 				self.assertEqual(totals(body)[2], Decimal(str(doc.rounded_total or doc.grand_total)))
 
 	def test_advances_vat_date_and_card(self):
 		advance = self.invoice(items=[{"item_code": "Consulting", "qty": 1, "rate": 1000}])
 		advance.submit()
-		doc = self.invoice(items=[{"item_code": "Consulting", "qty": 1, "rate": 9000}], custom_wafeq_tax_point_date=add_days(nowdate(), -10),
-			custom_wafeq_card_digits="4242", custom_wafeq_card_network="VISA",
-			custom_wafeq_advances=[{"sales_invoice": advance.name}, {"invoice_number": "OLD-1", "issue_date": "2026-10-01"}])
+		doc = self.invoice(
+			items=[{"item_code": "Consulting", "qty": 1, "rate": 9000}],
+			custom_wafeq_tax_point_date=add_days(nowdate(), -10),
+			custom_wafeq_card_digits="4242",
+			custom_wafeq_card_network="VISA",
+			custom_wafeq_advances=[
+				{"sales_invoice": advance.name},
+				{"invoice_number": "OLD-1", "issue_date": "2026-10-01"},
+			],
+		)
 		doc.submit()
 		body = self.sent(doc)
-		self.assertEqual(body["preceding_invoices"], [{"invoice_number": advance.name, "issue_date": nowdate()},
-			{"invoice_number": "OLD-1", "issue_date": "2026-10-01"}])
+		self.assertEqual(
+			body["preceding_invoices"],
+			[
+				{"invoice_number": advance.name, "issue_date": nowdate()},
+				{"invoice_number": "OLD-1", "issue_date": "2026-10-01"},
+			],
+		)
 		self.assertEqual(body["tax_point_date"], add_days(nowdate(), -10))
-		self.assertEqual(body["payment_means"], {"code": "48", "card": {"account_number_suffix": "4242", "network_id": "VISA"}})
+		self.assertEqual(
+			body["payment_means"],
+			{"code": "48", "card": {"account_number_suffix": "4242", "network_id": "VISA"}},
+		)
 		self.assert_books_match(doc)
 		self.assertFalse(frappe.copy_doc(doc, ignore_no_copy=False).custom_wafeq_tax_point_date)
 
@@ -263,7 +478,10 @@ class TestSelling(Base):
 		for values, reason in (
 			(dict(custom_wafeq_advances=[{"sales_invoice": draft.name}]), "not a submitted"),
 			(dict(custom_wafeq_tax_point_date=add_days(nowdate(), 1)), "cannot be after"),
-			(dict(custom_wafeq_card_digits="4242424242424242"[:6] + "x", custom_wafeq_card_network="VISA"), "last 4 to 6"),
+			(
+				dict(custom_wafeq_card_digits="4242424242424242"[:6] + "x", custom_wafeq_card_network="VISA"),
+				"last 4 to 6",
+			),
 			(dict(custom_wafeq_agent=1, custom_wafeq_principal_trn="123"), "principal's TRN"),
 			(dict(custom_wafeq_summary=1), "Period From"),
 			(dict(custom_wafeq_margin=1), "margin scheme"),
@@ -286,8 +504,23 @@ class TestSelling(Base):
 			(dict(custom_wafeq_summary=1, **period), "00010000"),
 			(dict(custom_wafeq_agent=1, custom_wafeq_principal_trn="100111111100003"), "00000100"),
 			(dict(custom_wafeq_ecommerce=1), "00000010"),
-			(dict(custom_wafeq_free_zone=1, custom_wafeq_ecommerce=1, customer="London Ltd", vat=False, custom_vat_category="Z - Zero rated"), "10000011"),
-			(dict(custom_wafeq_free_zone=1, custom_invoice_transaction_type_code="XXXX1XX : Continuous / repeated supply"), "10001000"),
+			(
+				dict(
+					custom_wafeq_free_zone=1,
+					custom_wafeq_ecommerce=1,
+					customer="London Ltd",
+					vat=False,
+					custom_vat_category="Z - Zero rated",
+				),
+				"10000011",
+			),
+			(
+				dict(
+					custom_wafeq_free_zone=1,
+					custom_invoice_transaction_type_code="XXXX1XX : Continuous / repeated supply",
+				),
+				"10001000",
+			),
 		):
 			with self.subTest(flags):
 				doc = self.invoice(**values)
@@ -297,10 +530,20 @@ class TestSelling(Base):
 
 	def test_point_of_sale(self):
 		cash = frappe.db.get_value("Account", {"company": COMPANY, "account_type": "Cash", "is_group": 0})
-		ensure("Mode of Payment", "Card T", mode_of_payment="Card T", type="Bank", custom_payment_means_codes="54 - Credit card",
-			accounts=[{"company": COMPANY, "default_account": cash}])
-		doc = self.invoice(is_pos=1, custom_wafeq_card_digits="1234", custom_wafeq_card_network="Mastercard",
-			payments=[{"mode_of_payment": "Card T", "amount": 4725, "account": cash}])
+		ensure(
+			"Mode of Payment",
+			"Card T",
+			mode_of_payment="Card T",
+			type="Bank",
+			custom_payment_means_codes="54 - Credit card",
+			accounts=[{"company": COMPANY, "default_account": cash}],
+		)
+		doc = self.invoice(
+			is_pos=1,
+			custom_wafeq_card_digits="1234",
+			custom_wafeq_card_network="Mastercard",
+			payments=[{"mode_of_payment": "Card T", "amount": 4725, "account": cash}],
+		)
 		doc.submit()
 		self.assertEqual(doc.outstanding_amount, 0)
 		self.assertEqual(self.sent(doc)["payment_means"]["code"], "54")
@@ -338,7 +581,9 @@ class TestSelling(Base):
 		credit.insert()
 		credit.submit()
 		body = self.sent(credit)
-		self.assertEqual((body["previous_invoice_source"], body["previous_invoice_number"]), ("external", doc.name))
+		self.assertEqual(
+			(body["previous_invoice_source"], body["previous_invoice_number"]), ("external", doc.name)
+		)
 
 
 class TestTrouble(Base):
@@ -365,7 +610,12 @@ class TestTrouble(Base):
 		self.send_again(doc)
 		self.assertEqual(len(self.wafeq.docs), 1)
 		self.assertEqual(doc.custom_einvoice_status, "Success")
-		self.assertEqual(len({c[2]["Idempotency-Key"] for c in self.wafeq.calls if c[1] == "/invoices" and c[0] == "POST"}), 1)
+		self.assertEqual(
+			len(
+				{c[2]["Idempotency-Key"] for c in self.wafeq.calls if c[1] == "/invoices" and c[0] == "POST"}
+			),
+			1,
+		)
 
 	def test_lost_answer_is_found_by_the_hourly_job(self):
 		self.wafeq.lose_answer = True
@@ -394,11 +644,15 @@ class TestTrouble(Base):
 		self.assertEqual((len(self.wafeq.docs), doc.custom_einvoice_status), (1, "Success"))
 
 	def test_refusal_is_not_logged_as_success_and_can_be_retried(self):
-		self.wafeq.script = [(402, {"detail": {"code": "wallet_insufficient_funds", "message": "No credits"}})]
+		self.wafeq.script = [
+			(402, {"detail": {"code": "wallet_insufficient_funds", "message": "No credits"}})
+		]
 		doc = self.invoice()
 		doc.submit()
 		doc.reload()
-		self.assertEqual((doc.custom_einvoice_status, doc.custom_reporting_status), ("Not Submitted", "failed"))
+		self.assertEqual(
+			(doc.custom_einvoice_status, doc.custom_reporting_status), ("Not Submitted", "failed")
+		)
 		self.assertFalse(frappe.db.exists("E-Invoice Success Log", {"invoice_number": doc.name}))
 		first = self.wafeq.calls[-1][2]["Idempotency-Key"]
 		self.send_again(doc)
@@ -424,13 +678,21 @@ class TestTrouble(Base):
 		doc.submit()
 		doc.reload()
 		old = doc.custom_document_id
-		self.wafeq.docs[old].update(delivery_status="rejected", delivery_reason_code="BV", tdd_status="withdrawn",
-			reporting_recovery={"state": "withdrawn"})
+		self.wafeq.docs[old].update(
+			delivery_status="rejected",
+			delivery_reason_code="BV",
+			tdd_status="withdrawn",
+			reporting_recovery={"state": "withdrawn"},
+		)
 		webhook.refresh(old)
 		webhook.refresh(old)
 		doc.reload()
-		self.assertEqual((doc.custom_einvoice_status, doc.custom_reporting_status), ("Not Submitted", "withdrawn"))
-		self.assertEqual(frappe.db.count("Comment", {"reference_name": doc.name, "content": ["like", "%rejected%"]}), 1)
+		self.assertEqual(
+			(doc.custom_einvoice_status, doc.custom_reporting_status), ("Not Submitted", "withdrawn")
+		)
+		self.assertEqual(
+			frappe.db.count("Comment", {"reference_name": doc.name, "content": ["like", "%rejected%"]}), 1
+		)
 		self.send_again(doc)
 		self.assertEqual(self.sent(doc)["corrects_document_id"], old)
 
@@ -447,10 +709,28 @@ class TestTrouble(Base):
 
 class TestBuying(Base):
 	def bill(self, **values):
-		doc = frappe.get_doc({"doctype": "Purchase Invoice", "company": COMPANY, "supplier": "Supplier LLC",
-			"supplier_address": self.supplier, "posting_date": nowdate(), "due_date": nowdate(), "bill_no": frappe.generate_hash(length=8),
-			"custom_vat_category": "S - Standard rated", "items": [{"item_code": "Consulting", "qty": 1, "rate": 100}],
-			"taxes": [{"charge_type": "On Net Total", "account_head": self.vat, "rate": 5, "description": "VAT 5%"}], **values})
+		doc = frappe.get_doc(
+			{
+				"doctype": "Purchase Invoice",
+				"company": COMPANY,
+				"supplier": "Supplier LLC",
+				"supplier_address": self.supplier,
+				"posting_date": nowdate(),
+				"due_date": nowdate(),
+				"bill_no": frappe.generate_hash(length=8),
+				"custom_vat_category": "S - Standard rated",
+				"items": [{"item_code": "Consulting", "qty": 1, "rate": 100}],
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": self.vat,
+						"rate": 5,
+						"description": "VAT 5%",
+					}
+				],
+				**values,
+			}
+		)
 		return doc.insert()
 
 	def test_supplier_bill_is_not_sent_or_polled(self):
@@ -482,12 +762,24 @@ class TestBuying(Base):
 
 	def receive(self, root="Invoice", code="380", wrap=False, number="S-77", extra=""):
 		doc_id = f"inv_{frappe.generate_hash(length=20)}"
-		xml = self.UBL.format(root=root, code=code, number=number, extra=extra, verb="Credited" if root == "CreditNote" else "Invoiced")
+		xml = self.UBL.format(
+			root=root,
+			code=code,
+			number=number,
+			extra=extra,
+			verb="Credited" if root == "CreditNote" else "Invoiced",
+		)
 		if wrap:
 			xml = f'<StandardBusinessDocument xmlns="http://x"><Header/>{xml}</StandardBusinessDocument>'
 		self.wafeq.xml[doc_id] = xml
-		self.wafeq.docs[doc_id] = {"id": doc_id, "direction": "inbound", "issue_date": nowdate(), "invoice_number": "S-77",
-			"_list": "/credit-notes" if root == "CreditNote" else "/invoices", "created_at": "x"}
+		self.wafeq.docs[doc_id] = {
+			"id": doc_id,
+			"direction": "inbound",
+			"issue_date": nowdate(),
+			"invoice_number": "S-77",
+			"_list": "/credit-notes" if root == "CreditNote" else "/invoices",
+			"created_at": "x",
+		}
 		return doc_id
 
 	def test_received_bill_becomes_a_draft(self):
@@ -535,30 +827,47 @@ class TestBuying(Base):
 
 	def test_discounted_bill_then_supplier_credit_note(self):
 		bill_no, credit_no = f"B-{frappe.generate_hash(length=6)}", f"C-{frappe.generate_hash(length=6)}"
-		credit_id = self.receive("CreditNote", "381", number=credit_no, extra=self.ALLOWANCE + f"""<cac:BillingReference>
-			<cac:InvoiceDocumentReference><cbc:ID>{bill_no}</cbc:ID></cac:InvoiceDocumentReference></cac:BillingReference>""")
+		credit_id = self.receive(
+			"CreditNote",
+			"381",
+			number=credit_no,
+			extra=self.ALLOWANCE
+			+ f"""<cac:BillingReference>
+			<cac:InvoiceDocumentReference><cbc:ID>{bill_no}</cbc:ID></cac:InvoiceDocumentReference></cac:BillingReference>""",
+		)
 		early, record = self.import_(credit_id)
 		self.assertIn(bill_no, early["message"])  # their invoice is not in the books yet
 
 		result, _record = self.import_(self.receive(number=bill_no, extra=self.ALLOWANCE))
 		bill = frappe.get_doc("Purchase Invoice", result["purchase_invoice"])
-		self.assertEqual((bill.bill_no, bill.docstatus, bill.discount_amount, bill.grand_total), (bill_no, 0, 10, 84))
-		self.assertFalse(frappe.db.exists("Comment", {"reference_name": bill.name, "content": ["like", "Check this draft%"]}))
+		self.assertEqual(
+			(bill.bill_no, bill.docstatus, bill.discount_amount, bill.grand_total), (bill_no, 0, 10, 84)
+		)
+		self.assertFalse(
+			frappe.db.exists(
+				"Comment", {"reference_name": bill.name, "content": ["like", "Check this draft%"]}
+			)
+		)
 		bill.supplier_address = self.supplier
 		bill.submit()
 
 		result = incoming.create_draft(record)
 		self.assertNotIn("error", result, result)
 		note = frappe.get_doc("Purchase Invoice", result["purchase_invoice"])
-		self.assertEqual((note.is_return, note.return_against, note.docstatus, note.grand_total, note.bill_no),
-			(1, bill.name, 0, -84, credit_no))
+		self.assertEqual(
+			(note.is_return, note.return_against, note.docstatus, note.grand_total, note.bill_no),
+			(1, bill.name, 0, -84, credit_no),
+		)
 		note.submit()
 		self.assertTrue(incoming.create_draft(record).get("error"))  # not twice
 		self.assertFalse([c for c in self.wafeq.calls if c[0] == "POST"])
 
 	def test_button_uses_our_import(self):
 		hooks = frappe.get_hooks("override_whitelisted_methods")
-		self.assertEqual(hooks["einvoice_erpgulf.core.incoming.create_purchase_invoice_from_fta"], ["einvoice_erpgulf.countries.ae.providers.wafeq.incoming.create_draft"])
+		self.assertEqual(
+			hooks["einvoice_erpgulf.core.incoming.create_purchase_invoice_from_fta"],
+			["einvoice_erpgulf.countries.ae.providers.wafeq.incoming.create_draft"],
+		)
 
 
 class TestWebhookAndSafety(unittest.TestCase):
@@ -572,8 +881,17 @@ class TestWebhookAndSafety(unittest.TestCase):
 		good = (SECRET, "evt_1", str(now), signature, raw)
 		self.assertTrue(webhook.verify(*good))
 		self.assertTrue(webhook.verify(*good[:3], "v1,AAAA " + signature, raw))
-		for i, bad in ((0, "whsec_" + base64.b64encode(b"other").decode()), (0, None), (0, "not base64!"), (1, "evt_2"),
-				(2, str(now - 900)), (2, "soon"), (3, "v1,AAAA"), (3, ""), (4, raw + b" ")):
+		for i, bad in (
+			(0, "whsec_" + base64.b64encode(b"other").decode()),
+			(0, None),
+			(0, "not base64!"),
+			(1, "evt_2"),
+			(2, str(now - 900)),
+			(2, "soon"),
+			(3, "v1,AAAA"),
+			(3, ""),
+			(4, raw + b" "),
+		):
 			args = list(good)
 			args[i] = bad
 			self.assertFalse(webhook.verify(*args), (i, bad))
@@ -585,4 +903,6 @@ class TestWebhookAndSafety(unittest.TestCase):
 		self.assertRaises(WafeqError, unwrap, b"not xml")
 
 	def test_units(self):
-		self.assertEqual([payload.unit_code(u) for u in ("Nos", "Hour", "Month", None)], ["H87", "HUR", "MON", "H87"])
+		self.assertEqual(
+			[payload.unit_code(u) for u in ("Nos", "Hour", "Month", None)], ["H87", "HUR", "MON", "H87"]
+		)

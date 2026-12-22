@@ -15,7 +15,15 @@ NS = {
 	"cac": "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2",
 }
 DOCTYPE = "E-Invoice Incoming Invoice"
-UOM_NAMES = {"H87": "Nos", "EA": "Nos", "C62": "Nos", "HUR": "Hour", "DAY": "Day", "MON": "Month", "KGM": "Kg"}
+UOM_NAMES = {
+	"H87": "Nos",
+	"EA": "Nos",
+	"C62": "Nos",
+	"HUR": "Hour",
+	"DAY": "Day",
+	"MON": "Month",
+	"KGM": "Kg",
+}
 
 
 def _root(xml):
@@ -84,9 +92,13 @@ def store(adapter, document_id, event):
 def _notes(root):
 	notes = []
 	if is_self_billed(root):
-		notes.append("A customer issued this on your behalf (self-billing). It is your sale, not a bill to pay.")
+		notes.append(
+			"A customer issued this on your behalf (self-billing). It is your sale, not a bill to pay."
+		)
 	elif is_credit_note(root):
-		notes.append("This is a credit note from the supplier. Importing it makes a draft Debit Note against their invoice.")
+		notes.append(
+			"This is a credit note from the supplier. Importing it makes a draft Debit Note against their invoice."
+		)
 	if _adjustments(root)[1]:
 		notes.append("The supplier added a charge to the whole invoice. Add it to the draft by hand.")
 	return notes
@@ -96,7 +108,9 @@ def _adjustments(root):
 	"""(discounts, charges) on the whole document, before VAT."""
 	totals = [Decimal(0), Decimal(0)]
 	for node in root.findall("cac:AllowanceCharge", NS):
-		totals[(_text(node, "cbc:ChargeIndicator") or "").lower() == "true"] += _number(_text(node, "cbc:Amount"))
+		totals[(_text(node, "cbc:ChargeIndicator") or "").lower() == "true"] += _number(
+			_text(node, "cbc:Amount")
+		)
 	return totals
 
 
@@ -156,7 +170,9 @@ def create_draft(docname: str):
 		except Exception:
 			frappe.db.rollback()
 			frappe.log_error(frappe.get_traceback(), "Wafeq incoming invoice")
-			result["message"] += ". " + _("The supplier's invoice number and discount could not be filled in. Check the draft.")
+			result["message"] += ". " + _(
+				"The supplier's invoice number and discount could not be filled in. Check the draft."
+			)
 	return result
 
 
@@ -190,7 +206,8 @@ def _compare(draft, root):
 	ours = abs(Decimal(str(draft.rounded_total or draft.grand_total or 0)))
 	if theirs and abs(ours - _number(theirs)) > Decimal("0.05"):
 		draft.add_comment(
-			"Comment", f"Check this draft: it comes to {ours}, but the supplier's document says {_number(theirs)}."
+			"Comment",
+			f"Check this draft: it comes to {ours}, but the supplier's document says {_number(theirs)}.",
 		)
 
 
@@ -200,7 +217,11 @@ def _debit_note(docname, root):
 	trn = _text(root, "cac:AccountingSupplierParty/cac:Party/cac:PartyTaxScheme/cbc:CompanyID")
 	original = _text(root, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID")
 	if not original:
-		frappe.throw(_("This credit note names no invoice, such as a volume discount. Enter it by hand as a Debit Note."))
+		frappe.throw(
+			_(
+				"This credit note names no invoice, such as a volume discount. Enter it by hand as a Debit Note."
+			)
+		)
 	suppliers = frappe.get_all("Supplier", filters={"tax_id": trn}, pluck="name") if trn else []
 	bills = suppliers and frappe.get_all(
 		"Purchase Invoice",
@@ -209,7 +230,9 @@ def _debit_note(docname, root):
 	)
 	if not bills or len(bills) > 1:
 		frappe.throw(
-			_("Submit the supplier's invoice {0} in ERPNext first, with that number as Supplier Invoice No.").format(original)
+			_(
+				"Submit the supplier's invoice {0} in ERPNext first, with that number as Supplier Invoice No."
+			).format(original)
 		)
 
 	note = make_debit_note(bills[0])
@@ -218,11 +241,28 @@ def _debit_note(docname, root):
 	for line in _lines(root):
 		match = next((i for i in templates if line["name"] in (i.item_name, i.item_code)), None)
 		if not match:
-			frappe.throw(_("'{0}' on this credit note is not on bill {1}. Enter the Debit Note by hand.").format(line["name"], bills[0]))
+			frappe.throw(
+				_("'{0}' on this credit note is not on bill {1}. Enter the Debit Note by hand.").format(
+					line["name"], bills[0]
+				)
+			)
 		row = match.as_dict(no_default_fields=True)
-		for key in ("name", "discount_percentage", "discount_amount", "margin_rate_or_amount", "pricing_rules", "amount"):
+		for key in (
+			"name",
+			"discount_percentage",
+			"discount_amount",
+			"margin_rate_or_amount",
+			"pricing_rules",
+			"amount",
+		):
 			row.pop(key, None)
-		row.update(qty=-line["qty"], received_qty=-line["qty"], rejected_qty=0, rate=line["rate"], price_list_rate=line["rate"])
+		row.update(
+			qty=-line["qty"],
+			received_qty=-line["qty"],
+			rejected_qty=0,
+			rate=line["rate"],
+			price_list_rate=line["rate"],
+		)
 		note.append("items", row)
 	note.set("advances", [])
 	discount = _adjustments(root)[0]
@@ -259,10 +299,15 @@ def parse(data):
 	currency = _text(root, "cbc:DocumentCurrencyCode") or "AED"
 	rate = _text(root, "cac:TaxExchangeRate/cbc:CalculationRate")
 	return {
-		"supplier_name": party is not None
-		and (_text(party, "cac:PartyLegalEntity/cbc:RegistrationName") or _text(party, "cac:PartyName/cbc:Name"))
+		"supplier_name": (
+			party is not None
+			and (
+				_text(party, "cac:PartyLegalEntity/cbc:RegistrationName")
+				or _text(party, "cac:PartyName/cbc:Name")
+			)
+		)
 		or None,
-		"vat_number": party is not None and _text(party, "cac:PartyTaxScheme/cbc:CompanyID") or None,
+		"vat_number": (party is not None and _text(party, "cac:PartyTaxScheme/cbc:CompanyID")) or None,
 		"posting_date": _text(root, "cbc:IssueDate"),
 		"due_date": _text(root, "cbc:DueDate") or _text(root, "cac:PaymentMeans/cbc:PaymentDueDate"),
 		"currency": currency,

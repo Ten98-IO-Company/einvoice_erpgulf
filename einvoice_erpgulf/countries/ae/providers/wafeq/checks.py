@@ -4,10 +4,10 @@ Asking first matters. The shared app sends on submit, and by then the invoice
 is booked and can no longer be corrected in place."""
 
 import frappe
-from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
-from einvoice_erpgulf.core.registry import get_adapter
 from frappe import _
 
+from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
+from einvoice_erpgulf.core.registry import get_adapter
 from einvoice_erpgulf.countries.ae.providers.wafeq.adapter import PROVIDER, WafeqError, WafeqUnavailable
 
 
@@ -35,4 +35,6 @@ def check_before_submit(doc, method=None):
 		)
 	except WafeqUnavailable as e:
 		# An outage must not stop the business. Sending is retried, and can be repeated by hand.
-		frappe.msgprint(_("The e-invoice check could not run: {0}").format(str(e)), indicator="orange", alert=True)
+		frappe.msgprint(
+			_("The e-invoice check could not run: {0}").format(str(e)), indicator="orange", alert=True
+		)

@@ -8,9 +8,9 @@ import json
 import time
 
 import frappe
-from einvoice_erpgulf.core.registry import get_adapter
 from frappe.rate_limiter import rate_limit
 
+from einvoice_erpgulf.core.registry import get_adapter
 from einvoice_erpgulf.countries.ae.providers.wafeq.adapter import PROVIDER
 
 SETTINGS = "E-Invoice Provider Settings"
@@ -43,7 +43,9 @@ def _signed_by(raw):
 	header = frappe.get_request_header
 	for name in frappe.get_all(SETTINGS, filters={"provider": PROVIDER, "enabled": 1}, pluck="name"):
 		secret = frappe.get_doc(SETTINGS, name).get_password("webhook_secret", raise_exception=False)
-		if verify(secret, header("webhook-id"), header("webhook-timestamp"), header("webhook-signature"), raw):
+		if verify(
+			secret, header("webhook-id"), header("webhook-timestamp"), header("webhook-signature"), raw
+		):
 			return name
 	return None
 
@@ -84,7 +86,11 @@ def listener():
 	# Wafeq's portal can make a test bill: test is true, but the document is real.
 	if data.get("document_id") and (not event.get("test") or event.get("type") == INCOMING):
 		frappe.enqueue(
-			"einvoice_erpgulf.countries.ae.providers.wafeq.webhook.process", queue="short", settings=row, event_type=event.get("type"), data=data
+			"einvoice_erpgulf.countries.ae.providers.wafeq.webhook.process",
+			queue="short",
+			settings=row,
+			event_type=event.get("type"),
+			data=data,
 		)
 	return {"acknowledged": True}
 
